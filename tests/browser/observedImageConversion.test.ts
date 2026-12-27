@@ -2970,3 +2970,121 @@ test.each([true, false])(
     ).toMatchObject({ composerId: token, invalidated: wasOutside });
   },
 );
+
+test("a foreign form's progress cannot establish source processing for an otherwise matching image", async () => {
+  const composer = new FakeElement("form", { "data-testid": "composer" }, [
+    new FakeElement("textarea", { id: "prompt-textarea" }),
+    new FakeElement("button", { "data-testid": "send-button" }),
+  ]);
+  const f = imageObserverFixture(composer);
+  const token = await f.start();
+  const foreign = new FakeElement("form", {}, [
+    new FakeElement("div", { "data-state": "uploading" }),
+    new FakeElement("button", { "data-testid": "send-button", disabled: "" }),
+  ]);
+  f.doc.body.append(foreign);
+  const source = new FakeElement("button", { "aria-label": "Remove reference.jpg" });
+  composer.append(source);
+  const first = f.sample([
+    childRecord(f.doc.body, [foreign], []),
+    childRecord(composer, [source], []),
+  ]);
+  expect(first).toMatchObject({ composerId: token, uploading: false, state: "ready" });
+  source.setAttribute("aria-label", "Remove reference.webp");
+  const final = f.sample([
+    {
+      type: "attributes",
+      attributeName: "aria-label",
+      target: source,
+      oldValue: "Remove reference.jpg",
+    },
+  ]);
+  const seen = f.renderer.__oracleImageConversionObservation as {
+    sourceProcessingSeen: boolean;
+    optimizedName: string | null;
+  };
+  expect(seen.sourceProcessingSeen).toBe(false);
+  expect(seen.optimizedName).toBeNull();
+  expect(final?.invalidated).toBe(true);
+});
+
+test("an attachment outside the physical form owner cannot gain conversion attribution through the widened composer scope", async () => {
+  const form = new FakeElement("form", {}, [
+    new FakeElement("textarea", { id: "prompt-textarea" }),
+    new FakeElement("button", { "data-testid": "send-button" }),
+  ]);
+  const wrapper = new FakeElement("div", { "data-testid": "composer" }, [form]);
+  const f = imageObserverFixture(wrapper);
+  await f.start();
+  const source = new FakeElement("button", { "aria-label": "Remove reference.jpg" });
+  const chip = new FakeElement(
+    "div",
+    { "data-testid": "attachment-chip", "data-state": "uploading" },
+    [source],
+  );
+  wrapper.append(chip);
+  expect(f.sample([childRecord(wrapper, [chip], [])])).toBeNull();
+  source.setAttribute("aria-label", "Remove reference.webp");
+  chip.removeAttribute("data-state");
+  expect(
+    f.sample([
+      {
+        type: "attributes",
+        attributeName: "aria-label",
+        target: source,
+        oldValue: "Remove reference.jpg",
+      },
+    ]),
+  ).toBeNull();
+  const seen = f.renderer.__oracleImageConversionObservation as {
+    sourceProcessingSeen: boolean;
+    optimizedName: string | null;
+    unavailable: boolean;
+  };
+  expect(seen.sourceProcessingSeen).toBe(false);
+  expect(seen.optimizedName).toBeNull();
+  expect(seen.unavailable).toBe(true);
+});
+
+test("a temporary Send unmount cannot obtain source progress from a newly nested foreign form", async () => {
+  const editor = new FakeElement("textarea", { id: "prompt-textarea" });
+  const send = new FakeElement("button", { "data-testid": "send-button" });
+  const root = new FakeElement("div", {}, [editor, new FakeInputElement([]), send]);
+  const f = imageObserverFixture(root);
+  const token = await f.start();
+  const source = new FakeElement("button", { "aria-label": "Remove reference.jpg" });
+  root.append(source);
+  expect(f.sample([childRecord(root, [source], [])])).toMatchObject({
+    composerId: token,
+    uploading: false,
+    invalidated: false,
+  });
+  const foreign = new FakeElement("form", {}, [
+    new FakeElement("div", { "data-state": "uploading" }),
+  ]);
+  send.remove();
+  root.append(foreign);
+  const intermediate = f.sample([childRecord(root, [], [send]), childRecord(root, [foreign], [])]);
+  expect(intermediate).toBeNull();
+  foreign.remove();
+  root.append(send);
+  source.setAttribute("aria-label", "Remove reference.webp");
+  f.sample([
+    childRecord(root, [], [foreign]),
+    childRecord(root, [send], []),
+    {
+      type: "attributes",
+      attributeName: "aria-label",
+      target: source,
+      oldValue: "Remove reference.jpg",
+    },
+  ]);
+  const seen = f.renderer.__oracleImageConversionObservation as {
+    invalidated: boolean;
+    sourceProcessingSeen: boolean;
+    optimizedName: string | null;
+  };
+  expect(seen.invalidated).toBe(true);
+  expect(seen.sourceProcessingSeen).toBe(false);
+  expect(seen.optimizedName).toBeNull();
+});

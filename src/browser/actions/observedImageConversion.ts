@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
 import path from "node:path";
-import { SEND_BUTTON_SELECTORS } from "../constants.js";
+import { CONVERSATION_TURN_CONTAINER_SELECTOR, SEND_BUTTON_SELECTORS } from "../constants.js";
 import type { ChromeClient } from "../types.js";
 import { buildAttachmentProgressExpression } from "./attachmentProgress.js";
 import {
   buildActiveComposerEditorExpression,
-  buildActiveComposerRootExpression,
+  buildActiveComposerScopeExpression,
+  composerControlVisible,
 } from "./composerRoot.js";
 
 export interface ImageConversionSnapshot {
@@ -97,16 +98,15 @@ function buildRemovalControlNameExpression(): string {
 }
 
 /** Return physical DOM controls and parsed labels without counting a control twice. */
-function buildVisibleRemovalControlsExpression(scope: string): string {
+function buildVisibleRemovalControlsExpression(scope: string, activeScope?: string): string {
   return `(() => {
     const removalScope = ${scope};
     if (!removalScope) return [];
     const removalControlName = ${buildRemovalControlNameExpression()};
-    return Array.from(removalScope.querySelectorAll('[aria-label]')).flatMap(node => {
+    const candidates = ${activeScope ? `${activeScope}.query('[aria-label]')` : `Array.from(removalScope.querySelectorAll('[aria-label]'))`};
+    return candidates.flatMap(node => {
       if (!(node instanceof HTMLElement) || node.closest('textarea,[contenteditable="true"]')) return [];
-      const rect = node.getBoundingClientRect();
-      const style = window.getComputedStyle(node);
-      if (rect.width <= 0 || rect.height <= 0 || style.display === 'none' || style.visibility === 'hidden') return [];
+      if (!(${composerControlVisible})(node)) return [];
       const name = removalControlName(node, node.getAttribute('aria-label'));
       return name === null ? [] : [{node, name}];
     });
@@ -122,17 +122,30 @@ export function buildVisibleRemovalNamesExpression(scope: string): string {
 function buildImageConversionReadCoreExpression(): string {
   return `(() => {
     const editorNode = ${buildActiveComposerEditorExpression()};
-    const resolvedComposer = ${buildActiveComposerRootExpression("editorNode")};
+    const resolvedScope = ${buildActiveComposerScopeExpression()};
     const observation = globalThis.__oracleImageConversionObservation;
     // A form-free, unlabelled composer is initially resolved using Send.
     // After assignment only, its exact bound physical editor and root may
     // preserve continuity while Send is temporarily unmounted. Never use
     // this fallback to identify a new composer or a replaced editor.
+    const fallbackRoot = observation?.composer;
+    const unsafeFallbackRegion = ${JSON.stringify(CONVERSATION_TURN_CONTAINER_SELECTOR)} + ',form,article,main,[role="main"],nav,aside,[role="navigation"],[data-message-author-role],[data-turn],[data-testid*="project-files"]';
+    const sameEditorBoundary = fallbackRoot && !fallbackRoot.querySelector(unsafeFallbackRegion) &&
+      Array.from(fallbackRoot.querySelectorAll('textarea,[contenteditable="true"]')).every(node => node === editorNode || editorNode?.contains(node));
     const boundComposer = observation?.assigned && observation.fallbackComposer && !observation.unavailable && !observation.invalidated &&
-      observation.composer?.isConnected && editorNode?.isConnected && observation.editor === editorNode &&
-      observation.composer.contains(editorNode) ? observation.composer : null;
-    const composerNode = resolvedComposer ?? boundComposer;
-    if (!composerNode) return null;
+      fallbackRoot?.isConnected && editorNode?.isConnected && observation.editor === editorNode &&
+      fallbackRoot.contains(editorNode) && sameEditorBoundary ? fallbackRoot : null;
+    // Preserve the exact form-less owner during a temporary Send unmount only.
+    // Its physical subtree is the limit of this fallback, not the page or another form.
+    const scope = resolvedScope ?? (boundComposer ? {owner:boundComposer, root:boundComposer, wrappers:[],
+      query: selector => [
+        ...(boundComposer.matches(selector) ? [boundComposer] : []),
+        ...boundComposer.querySelectorAll(selector)
+      ].filter(node => !node.hasAttribute('form')),
+      contains: node => boundComposer.contains(node)} : null);
+    if (!scope) return null;
+    const composerNode = scope.owner;
+
     const rootTestId = String(composerNode.getAttribute('data-testid') || '').toLowerCase();
     const fallbackComposer = !editorNode.closest('form') && !(String(composerNode.tagName || '').toLowerCase() !== 'button' &&
       rootTestId.includes('composer') && !/footer|action|plus|send/.test(rootTestId));
@@ -141,16 +154,21 @@ function buildImageConversionReadCoreExpression(): string {
       if (!identities.map.has(node)) identities.map.set(node, String(++identities.next));
       return identities.map.get(node);
     };
-    const controls = ${buildVisibleRemovalControlsExpression("composerNode")};
-    const visible = node => {
-      if (!(node instanceof HTMLElement)) return false;
-      const rect = node.getBoundingClientRect();
-      const style = window.getComputedStyle(node);
-      return rect.width > 0 && rect.height > 0 && style.display !== 'none' && style.visibility !== 'hidden';
-    };
-    const send = ${JSON.stringify(SEND_BUTTON_SELECTORS)}
-      .flatMap(selector => Array.from(composerNode.querySelectorAll(selector))).find(visible);
-    const state = !send ? 'missing' : (
+    const controls = ${buildVisibleRemovalControlsExpression("composerNode", "scope")};
+    // #705 permits ordinary uploads in associated sibling regions. A conversion
+    // needs observable continuity inside the physical owner, however: without
+    // that same-owner evidence, do not transfer the WebP receipt to a sibling.
+    if (controls.some(entry => !composerNode.contains(entry.node))) return null;
+    let send = null;
+    let hasSendControl = scope.ambiguousSend ?? false;
+    for (const selector of ${JSON.stringify(SEND_BUTTON_SELECTORS)}) {
+      const candidates = scope.query(selector);
+      if (!candidates.length) continue;
+      hasSendControl = true;
+      send = (${composerControlVisible})(candidates[0]) ? candidates[0] : null;
+      break;
+    }
+    const state = !send ? (hasSendControl ? 'disabled' : 'missing') : (
       send.hasAttribute('disabled') || send.getAttribute('aria-disabled') === 'true' ||
       send.getAttribute('data-disabled') === 'true' || window.getComputedStyle(send).pointerEvents === 'none'
         ? 'disabled' : 'ready'
@@ -162,7 +180,7 @@ function buildImageConversionReadCoreExpression(): string {
       visibleRemovalNames: controls.map(entry => entry.name),
       sourceAttributed: observation?.composer === composerNode && observation.assigned && observation.sourceAttributed === true,
       ordinaryOnlyName: observation?.composer === composerNode && observation.assigned ? observation.ordinaryOnlyName ?? undefined : undefined,
-      uploading: ${buildAttachmentProgressExpression("composerNode")},
+      uploading: ${buildAttachmentProgressExpression()},
       state,
     }};
   })()`;
@@ -805,10 +823,12 @@ export function buildVerifiedImageReceiptExpression(
     if (!expectedReceipt?.receipt || !seen?.assigned || !seen.assignmentId || seen.unavailable || seen.invalidated ||
         seen.ordinaryOnlyName != null || !seen.sourceAttributed || !seen.sourceNameSeen || !seen.sourceProcessingSeen || seen.token !== expectedReceipt.receipt.composerId || seen.composer !== rootNode || !seen.control?.isConnected ||
         seen.optimizedName !== expectedReceipt.name) return false;
-    const controls = ${buildVisibleRemovalControlsExpression("rootNode")};
+    const current = ${buildImageConversionReadCoreExpression()};
+    if (!current || current.composerNode !== rootNode || current.snapshot.uploading || current.snapshot.state !== 'ready') return false;
+    const controls = current.controls;
     const controlId = globalThis.__oracleImageCompletionIdentities?.map.get(seen.control);
     return controls.length === 1 && controls[0].node === seen.control && controlId === expectedReceipt.receipt.controlId &&
-      controls[0].name === expectedReceipt.name && !${buildAttachmentProgressExpression("rootNode")};
+      controls[0].name === expectedReceipt.name;
   })()`;
 }
 

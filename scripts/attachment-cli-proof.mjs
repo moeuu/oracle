@@ -83,6 +83,7 @@ const imageCases = new Set([
   "image-fallback-send-remount-webp",
   "image-fallback-send-remount-replacement",
   "image-fallback-send-remount-editor-gap",
+  "image-fallback-send-remount-foreign-progress",
   "image-progress-restart",
   "image-pre-source-ambiguity",
   "image-pre-source-attribute-ambiguity",
@@ -253,6 +254,7 @@ ${mode === "machine-work" ? '<button type="button" data-mode="work" data-state="
 ${mode === "localized-chat" ? '<button type="button" aria-pressed="true">Work</button>' : ""}
 <a class="__menu-item" href="/c/fixture-initial" aria-label="Synthetic Chat">Synthetic Chat</a>
 <aside><div data-state="uploading">Unrelated activity</div></aside>
+${mode.startsWith("composer-scope-") ? '<form id="foreign"><div id="foreign-chips"></div><button type="button" data-testid="send-button" id="foreign-send">Send</button></form>' : ""}
 <main><div id="turns"></div>${mode.startsWith("image-fallback-") ? '<div id="fallback-composer">' : mode.startsWith("image-supported-root-scope-") ? '<form data-testid="composer-attachments">' : '<form data-testid="composer">'}${mode.startsWith("contenteditable") || mode.startsWith("image-pre-source-editor-") ? '<div id="prompt-textarea" contenteditable="true" role="textbox" data-placeholder="Ask anything"></div>' : '<textarea id="prompt-textarea" name="prompt-textarea" placeholder="Ask anything"></textarea>'}
 <button type="button" ${mode.startsWith("generic-plus") ? 'id="unrelated-plus" aria-label="Add suggestion"' : 'id="composer-plus-btn"'} aria-expanded="false">+</button>
 <input id="upload" type="file"><div id="chips"></div><div id="progress" style="display:none" data-state="uploading">Uploading</div>
@@ -261,6 +263,10 @@ ${mode === "localized-chat" ? '<button type="button" aria-pressed="true">Work</b
 const mode=${JSON.stringify(mode).replace(/</g, "\\u003c")};const imageMode=mode.startsWith('image-');const genericImageMode=mode.startsWith('image-generic-source-')||mode.startsWith('image-generic-progress-late-owner-');const genericOrdinaryMode=genericImageMode&&(mode.includes('-noun-')||mode.includes('-truncated-'));const genericOrdinaryLabel=mode==='image-generic-source-owned-truncated-wrong'?'unrelated…png':mode.includes('-noun-')?'attachment first.png':'fi…png';const firstLabelMode=mode.startsWith('image-first-label-');const unobservableFirst=mode.startsWith('image-first-label-unobservable-');const incompleteImageMode=mode.startsWith('image-incomplete-')||mode.startsWith('image-noun-')||mode.startsWith('image-initial-abbrev-chain-');const incompleteLabel=mode==='image-incomplete-stem-ordinary'?'first':mode.startsWith('image-noun-')?(mode.includes('-file-')?'file first.png':'attachment first.png'):'fi…png';const state={mode,assignments:[],sends:0,editorEnters:0,genericClicks:0,sendKeys:[],busy:false,focusRecoveries:0,secureContext:window.isSecureContext,labels:[]};
 const report=()=>fetch('/events/'+mode,{method:'POST',body:JSON.stringify(state)});
 const editor=document.querySelector('#prompt-textarea'), send=document.querySelector('#send'), progress=document.querySelector('#progress');
+const activeForm=editor.closest('form');
+const scopeCase=mode.startsWith('composer-scope-');
+if(mode==='composer-scope-foreign-disabled')document.querySelector('#foreign-send').disabled=true;
+if(scopeCase)document.querySelector('#foreign-send').onclick=()=>{state.foreignSends=(state.foreignSends||0)+1;report();};
 if(mode.startsWith('contenteditable')||mode.startsWith('image-pre-source-editor-'))Object.defineProperty(editor,'value',{get(){return this.innerText;},set(value){this.textContent=value;}});
 let uploads=[];let busyTimer;
 function busy(){clearTimeout(busyTimer);state.busy=true;progress.style.display='block';report();busyTimer=setTimeout(()=>{state.busy=false;progress.style.display='none';report();},3500);}
@@ -297,6 +303,26 @@ fileInput.onchange=async event=>{
  if(mode.endsWith('file-handler-switch')){state.fileHandlerRan=true;state.selectionAfterHandler=event.target.files.length;history.replaceState({},'', '/g/project-b/project?mode='+mode);report();return;}
  for(const file of Array.from(event.target.files||[])){
   uploads.push(file);state.assignments.push({name:file.name,bytes:Array.from(new Uint8Array(await file.arrayBuffer()))});
+  if(scopeCase){
+   state.uploadedAt=Date.now();
+   const card=(name)=>{const tile=document.createElement('div');tile.dataset.testid='attachment-chip';const remove=document.createElement('button');remove.type='button';remove.setAttribute('aria-label','Remove file: '+name);remove.textContent='×';tile.append(remove);return tile;};
+   const actual=card(file.name);document.querySelector('#chips').append(actual);
+   // First let the CLI witness the active upload receipt. Move the evidence to
+   // the unrelated form before the completion poll can mature. These cases
+   // exercise completion, not the earlier upload-visibility guard.
+   if(['composer-scope-foreign-card','composer-scope-foreign-input','composer-scope-foreign-text'].includes(mode))setTimeout(()=>{
+    actual.remove();
+    if(mode==='composer-scope-foreign-card')document.querySelector('#foreign-chips').append(actual);
+    else if(mode==='composer-scope-foreign-input'){const input=document.createElement('input');input.type='file';const dt=new DataTransfer();dt.items.add(file);input.files=dt.files;document.querySelector('#foreign').append(input);}
+    else{document.querySelector('#chips').append(card('different.png'));document.querySelector('#foreign-chips').textContent=file.name;}
+    state.foreignEvidenceAt=Date.now();report();
+   },850);
+   if(['composer-scope-active-disabled','composer-scope-active-hidden-disabled'].includes(mode)){
+    send.disabled=true;if(mode.endsWith('hidden-disabled'))send.style.display='none';
+    setTimeout(()=>{send.disabled=false;send.style.display='';state.activeReadyAt=Date.now();report();},4500);
+   }else state.activeReadyAt=Date.now();
+   continue;
+  }
   if(mode==='image-pre-source-existing-hidden'){
    preExistingTile.style.display='block';state.labels.push(file.name);state.displayedName=file.name;state.preExistingRevealed=true;report();
    setTimeout(()=>{preExistingRemove.setAttribute('aria-label','Remove file 1: first.webp');state.labels.push('first.webp');state.displayedName='first.webp';report();},500);
@@ -579,13 +605,15 @@ fileInput.onchange=async event=>{
    }
    if(mode.startsWith('image-fallback-send-remount-')){
     const boundRoot=document.querySelector('#fallback-composer');
-    setTimeout(()=>{send.remove();state.sendTemporarilyMissing=true;report();},180);
+    let foreignProgress;
+    if(mode.endsWith('-foreign-progress')){send.disabled=true;state.sourceInitiallyIdle=!state.busy;report();}
+    setTimeout(()=>{send.remove();state.sendTemporarilyMissing=true;if(mode.endsWith('-foreign-progress')){foreignProgress=document.createElement('form');const spinner=document.createElement('div');spinner.dataset.state='uploading';spinner.textContent='Foreign upload';foreignProgress.append(spinner);boundRoot.append(foreignProgress);state.foreignProgressMounted=true;}report();},180);
     setTimeout(()=>{
      if(mode.endsWith('-replacement')){tile.remove();const replacement=tile.cloneNode(true);boundRoot.querySelector('#chips').append(replacement);state.fallbackControlReplacement=true;rename(replacement.querySelector('button'),'first.webp');}
      else if(mode.endsWith('-editor-gap')){editor.remove();state.fallbackEditorRemoved=true;report();setTimeout(()=>{boundRoot.prepend(editor);rename(remove,'first.webp');},80);}
      else if(mode.endsWith('-webp'))rename(remove,'first.webp');
     },470);
-    setTimeout(()=>{boundRoot.append(send);state.sendRemounted=true;report();},850);
+    setTimeout(()=>{if(mode.endsWith('-foreign-progress')){foreignProgress.remove();state.foreignProgressRemoved=true;rename(remove,'first.webp');send.disabled=false;}boundRoot.append(send);state.sendRemounted=true;report();},850);
    }
    if(mode==='image-collision')setTimeout(()=>rename(remove,'first(1).png'),100);
    if(mode==='image-pre-source-ambiguity'){
@@ -625,7 +653,7 @@ fileInput.onchange=async event=>{
    }
   }
  }
- event.target.value='';if(mode!=='image-idle-source-gap'&&mode!=='image-idle-source-success')busy();
+ event.target.value='';if(!scopeCase&&mode!=='image-idle-source-gap'&&mode!=='image-idle-source-success'&&mode!=='image-fallback-send-remount-foreign-progress')busy();
  if(mode==='image-progress-restart'){
   setTimeout(()=>{state.busy=false;progress.style.display='none';state.progressBrieflyIdle=true;report();},800);
   setTimeout(()=>{state.busy=true;progress.style.display='block';state.progressRestarted=true;report();},1500);
@@ -653,8 +681,8 @@ if(mode==='prompt-input-switch')window.addEventListener('beforeinput',event=>{if
 if(mode==='focus-recovery')send.addEventListener('focus',()=>queueMicrotask(()=>{state.focusRecoveries++;editor.focus();report();}),{once:true});
 if(mode==='readiness-recovery')send.addEventListener('focus',busy,{once:true});
 function commit(){
- state.sends++;state.sentWhileBusy=state.busy;state.sentUrl=location.href;state.sentFiles=uploads.map(f=>imageMode&&!incompleteImageMode&&!genericOrdinaryMode?state.displayedName:f.name);report();
- const prompt=editor.value;const stop=document.createElement('button');stop.type='button';stop.dataset.testid='stop-button';stop.textContent='Stop';document.querySelector('form,#fallback-composer').append(stop);
+ state.sends++;state.sentAt=Date.now();state.sentWhileUnavailable=send.disabled||getComputedStyle(send).display==='none';state.sentWhileBusy=state.busy;state.sentUrl=location.href;state.sentFiles=uploads.map(f=>imageMode&&!incompleteImageMode&&!genericOrdinaryMode?state.displayedName:f.name);report();
+ const prompt=editor.value;const stop=document.createElement('button');stop.type='button';stop.dataset.testid='stop-button';stop.textContent='Stop';(activeForm||document.querySelector('#fallback-composer')).append(stop);
  setTimeout(()=>{
   const user=document.createElement('article');user.dataset.testid='conversation-turn-0';user.dataset.turn='user';const message=document.createElement('div');message.dataset.messageAuthorRole='user';message.dataset.messageId='attachment-user';message.textContent=prompt;user.append(message);
   for(const file of uploads){const chip=document.createElement('div');chip.dataset.testid='attachment-chip';chip.textContent=imageMode&&!incompleteImageMode&&!genericOrdinaryMode?state.displayedName:file.name;user.append(chip);}document.querySelector('#turns').append(user);
@@ -665,7 +693,7 @@ function commit(){
 send.onclick=commit;send.onkeydown=e=>{if(e.key==='Enter')state.sendKeys.push(e.type);};
 editor.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();state.editorEnters++;commit();}};
 editor.addEventListener('input',()=>{state.stagedPromptLength=editor.value.length;report();});
-document.querySelector('form,#fallback-composer').onsubmit=e=>e.preventDefault();
+(activeForm||document.querySelector('#fallback-composer')).onsubmit=e=>e.preventDefault();
 if(mode==='assignment-switch'){
  const OriginalFile=window.File;let triggered=false;
  window.File=class extends OriginalFile{constructor(...args){super(...args);if(!triggered){triggered=true;history.replaceState({},'', '/g/project-b/project?mode='+mode);report();}}};
@@ -808,6 +836,12 @@ const cases = [
     "same-conversation",
     "focus-recovery",
     "readiness-recovery",
+    "composer-scope-foreign-disabled",
+    "composer-scope-active-disabled",
+    "composer-scope-active-hidden-disabled",
+    "composer-scope-foreign-card",
+    "composer-scope-foreign-input",
+    "composer-scope-foreign-text",
   ].map((mode) => ({ mode, route: mode.startsWith("plus-") ? "local" : "remote" })),
   { mode: "normal", route: "local" },
   { mode: "generic-plus", route: "local" },
@@ -819,10 +853,22 @@ const cases = [
 ];
 try {
   const selectedCase = option("--case");
-  const selectedCases = cases.filter((run) => !selectedCase || run.mode === selectedCase);
+  const selectedCases = cases.filter(
+    (run) =>
+      !selectedCase ||
+      run.mode === selectedCase ||
+      (selectedCase === "composer-scope" && run.mode.startsWith("composer-scope-")),
+  );
   assert.ok(selectedCases.length, "Unknown proof case");
   for (const run of selectedCases) {
     const name = `${run.baseline ? "baseline" : "candidate"}-${run.route}-${run.mode}`;
+    const scopeCase = run.mode.startsWith("composer-scope-");
+
+    const scopeRefused = [
+      "composer-scope-foreign-card",
+      "composer-scope-foreign-input",
+      "composer-scope-foreign-text",
+    ].includes(run.mode);
     const home = path.join(root, name);
     await fs.mkdir(home);
     observations.delete(run.mode);
@@ -836,7 +882,9 @@ try {
       ? [literalImageFile(run.mode)]
       : imageCases.has(run.mode)
         ? [files[0]]
-        : files;
+        : scopeCase
+          ? files.slice(0, 1)
+          : files;
     const hostname = run.mode === "image-insecure-http" ? "oracle-synthetic.test" : "127.0.0.1";
     const args = [
       run.baseline ? baseline : (option("--cli") ?? path.join(repo, "dist/bin/oracle-cli.js")),
@@ -934,111 +982,113 @@ try {
       assert.ok(state, output);
       const refused =
         !run.baseline &&
-        [
-          "project-switch",
-          "project-switch-first",
-          "dispatch-switch",
-          "assignment-switch",
-          "native-assignment-switch",
-          "localized-work",
-          "machine-work",
-          "plus-focus-race",
-          "plus-boundary-focus",
-          "prompt-focus-switch",
-          "prompt-input-switch",
-          "prompt-handler-switch",
-          "file-handler-switch",
-          "native-file-handler-switch",
-          "generic-plus-switch",
-          "work",
-          "missing-send",
-          "image-gap-replacement",
-          "image-pre-source-ambiguity",
-          "image-pre-source-attribute-ambiguity",
-          "image-pre-source-role-transient",
-          "image-literal-image-truncated-webp",
-          "image-pre-source-attribute-editor-entry",
-          "image-supported-role-cleared-detachment",
-          "image-literal-image-stem-webp",
-          "image-pre-source-scope-ambiguity",
-          "image-pre-source-scope-editor-entry",
-          "image-pre-source-scope-editor-only",
-          "image-literal-image-stemtruncated-webp",
-          "image-literal-action-alias-ui-colon-extra-webp",
-          "image-named-abbrev-collision-prefix-webp",
-          "image-named-abbrev-collision-prefix-wrong",
-          "image-idle-source-gap",
-          "image-generic-source-noun-webp",
-          "image-generic-source-owned-truncated-wrong",
-          "image-named-abbrev-noun-stem-webp",
-          "image-generic-source-truncated-named-webp",
-          "image-generic-source-noun-replacement-webp",
-          "image-generic-source-noun-reversion-webp",
-          "image-generic-source-gap",
-          "image-generic-source-no-name",
-          "image-named-generic-webp",
-          "image-named-generic-named-webp",
-          "image-named-generic-replacement-webp",
-          "image-named-abbrev-truncated-webp",
-          "image-named-abbrev-noun-named-webp",
-          "image-named-abbrev-truncated-replacement-webp",
-          "image-generic-progress-late-owner-replacement-webp",
-          "image-retained-owner-abbrev-webp",
-          "image-retained-owner-abbrev-replacement-webp",
-          "image-retained-owner-abbrev-restored-webp",
-          "image-retained-alias-abbrev-webp",
-          "image-retained-alias-wrong-abbrev",
-          "image-retained-alias-replacement-abbrev",
-          "image-ordinary-sequence-wrong-stem",
-          "image-ordinary-sequence-wrong-extension",
-          "image-ordinary-sequence-generic",
-          "image-ordinary-sequence-webp",
-          "image-ordinary-sequence-replacement",
-          "image-first-named-unrelated-truncated",
-          "image-first-named-unrelated-stem",
-          "image-initial-abbrev-chain-webp",
-          "image-initial-abbrev-chain-replacement",
-          "image-first-label-alias-gap",
-          "image-first-label-unknown-gap",
-          "image-first-label-unobservable-gap",
-          "image-batch-optimized-aba",
-          "image-batch-source-aba",
-          "image-batch-first-unknown",
-          "image-pre-source-same-batch-replacement",
-          "image-pre-source-same-batch-ambiguity",
-          "image-pre-source-editor-reparent",
-          "image-pre-source-editor-wrapper-reparent",
-          "image-pre-source-editor-attribute-entry",
-          "image-named-abbrev-leading-webp",
-          "image-named-abbrev-leading-wrong",
-          "image-named-abbrev-leading-extension-only",
-          "image-label-init-delayed-loss-webp",
-          "image-label-init-delayed-reinsert-webp",
-          "image-pre-source-hidden-replacement",
-          "image-pre-source-existing-hidden",
-          "image-literal-image-stripped-webp",
-          "image-literal-backslash-stripped-webp",
-          "image-literal-remove-ui-colon-stripped-webp",
-          "image-literal-wrapper-ui-colon-ambiguous",
-          "image-noun-attachment-webp",
-          "image-label-init-loss-webp",
-          "image-label-bound-loss-webp",
-          "image-supported-extra-role",
-          "image-supported-extra-named",
-          "image-supported-transient-role",
-          "image-supported-nested-detachment",
-          "image-supported-root-scope-detachment",
-          "image-supported-root-scope-cleared-detachment",
-          "image-fallback-send-remount-replacement",
-          "image-fallback-send-remount-editor-gap",
-          "image-supported-nested-deep-detachment",
-          "image-supported-scope-attribute-cleared",
-          "image-supported-scope-attribute-changed",
-          "image-supported-scope-attribute-japanese",
-          "image-incomplete-direct-webp",
-          "image-incomplete-replacement-webp",
-          "image-incomplete-named-webp",
-        ].includes(run.mode);
+        (scopeRefused ||
+          [
+            "project-switch",
+            "project-switch-first",
+            "dispatch-switch",
+            "assignment-switch",
+            "native-assignment-switch",
+            "localized-work",
+            "machine-work",
+            "plus-focus-race",
+            "plus-boundary-focus",
+            "prompt-focus-switch",
+            "prompt-input-switch",
+            "prompt-handler-switch",
+            "file-handler-switch",
+            "native-file-handler-switch",
+            "generic-plus-switch",
+            "work",
+            "missing-send",
+            "image-gap-replacement",
+            "image-pre-source-ambiguity",
+            "image-pre-source-attribute-ambiguity",
+            "image-pre-source-role-transient",
+            "image-literal-image-truncated-webp",
+            "image-pre-source-attribute-editor-entry",
+            "image-supported-role-cleared-detachment",
+            "image-literal-image-stem-webp",
+            "image-pre-source-scope-ambiguity",
+            "image-pre-source-scope-editor-entry",
+            "image-pre-source-scope-editor-only",
+            "image-literal-image-stemtruncated-webp",
+            "image-literal-action-alias-ui-colon-extra-webp",
+            "image-named-abbrev-collision-prefix-webp",
+            "image-named-abbrev-collision-prefix-wrong",
+            "image-idle-source-gap",
+            "image-generic-source-noun-webp",
+            "image-generic-source-owned-truncated-wrong",
+            "image-named-abbrev-noun-stem-webp",
+            "image-generic-source-truncated-named-webp",
+            "image-generic-source-noun-replacement-webp",
+            "image-generic-source-noun-reversion-webp",
+            "image-generic-source-gap",
+            "image-generic-source-no-name",
+            "image-named-generic-webp",
+            "image-named-generic-named-webp",
+            "image-named-generic-replacement-webp",
+            "image-named-abbrev-truncated-webp",
+            "image-named-abbrev-noun-named-webp",
+            "image-named-abbrev-truncated-replacement-webp",
+            "image-generic-progress-late-owner-replacement-webp",
+            "image-retained-owner-abbrev-webp",
+            "image-retained-owner-abbrev-replacement-webp",
+            "image-retained-owner-abbrev-restored-webp",
+            "image-retained-alias-abbrev-webp",
+            "image-retained-alias-wrong-abbrev",
+            "image-retained-alias-replacement-abbrev",
+            "image-ordinary-sequence-wrong-stem",
+            "image-ordinary-sequence-wrong-extension",
+            "image-ordinary-sequence-generic",
+            "image-ordinary-sequence-webp",
+            "image-ordinary-sequence-replacement",
+            "image-first-named-unrelated-truncated",
+            "image-first-named-unrelated-stem",
+            "image-initial-abbrev-chain-webp",
+            "image-initial-abbrev-chain-replacement",
+            "image-first-label-alias-gap",
+            "image-first-label-unknown-gap",
+            "image-first-label-unobservable-gap",
+            "image-batch-optimized-aba",
+            "image-batch-source-aba",
+            "image-batch-first-unknown",
+            "image-pre-source-same-batch-replacement",
+            "image-pre-source-same-batch-ambiguity",
+            "image-pre-source-editor-reparent",
+            "image-pre-source-editor-wrapper-reparent",
+            "image-pre-source-editor-attribute-entry",
+            "image-named-abbrev-leading-webp",
+            "image-named-abbrev-leading-wrong",
+            "image-named-abbrev-leading-extension-only",
+            "image-label-init-delayed-loss-webp",
+            "image-label-init-delayed-reinsert-webp",
+            "image-pre-source-hidden-replacement",
+            "image-pre-source-existing-hidden",
+            "image-literal-image-stripped-webp",
+            "image-literal-backslash-stripped-webp",
+            "image-literal-remove-ui-colon-stripped-webp",
+            "image-literal-wrapper-ui-colon-ambiguous",
+            "image-noun-attachment-webp",
+            "image-label-init-loss-webp",
+            "image-label-bound-loss-webp",
+            "image-supported-extra-role",
+            "image-supported-extra-named",
+            "image-supported-transient-role",
+            "image-supported-nested-detachment",
+            "image-supported-root-scope-detachment",
+            "image-supported-root-scope-cleared-detachment",
+            "image-fallback-send-remount-replacement",
+            "image-fallback-send-remount-editor-gap",
+            "image-fallback-send-remount-foreign-progress",
+            "image-supported-nested-deep-detachment",
+            "image-supported-scope-attribute-cleared",
+            "image-supported-scope-attribute-changed",
+            "image-supported-scope-attribute-japanese",
+            "image-incomplete-direct-webp",
+            "image-incomplete-replacement-webp",
+            "image-incomplete-named-webp",
+          ].includes(run.mode));
       assert.equal(code, refused ? 1 : 0, output);
       assert.equal(state.sends, refused ? 0 : 1, JSON.stringify(state));
       assert.equal(state.editorEnters, 0, JSON.stringify(state));
@@ -1050,6 +1100,20 @@ try {
         assert.equal(state.sentWhileBusy, false, JSON.stringify(state));
         assert.equal(state.sendKeys.length, 1, JSON.stringify(state));
         assert.match(output, /ORACLE_ATTACHMENT_CLI_OK/);
+      }
+      if (scopeCase) {
+        assert.equal(state.foreignSends ?? 0, 0);
+        if (!scopeRefused) {
+          assert.deepEqual(state.sentFiles, caseFiles);
+          assert.equal(state.sentWhileUnavailable, false);
+          assert.ok(state.sentAt >= state.activeReadyAt, JSON.stringify(state));
+          if (run.mode.includes("active-")) {
+            assert.ok(state.activeReadyAt - state.uploadedAt >= 4400, JSON.stringify(state));
+            assert.match(output, /"state":"disabled"/);
+          }
+        } else {
+          assert.doesNotMatch(output, /All attachments uploaded/);
+        }
       }
       // These same-batch physical replacements can be refused even before
       // completion polling sees it. Both errors must still have exact
@@ -1066,7 +1130,8 @@ try {
       } else if (refused)
         assert.match(
           output,
-          run.mode === "image-gap-replacement" ||
+          scopeRefused ||
+            run.mode === "image-gap-replacement" ||
             run.mode === "image-pre-source-ambiguity" ||
             run.mode === "image-pre-source-attribute-ambiguity" ||
             run.mode === "image-pre-source-role-transient" ||
@@ -1143,6 +1208,7 @@ try {
             run.mode === "image-supported-root-scope-cleared-detachment" ||
             run.mode === "image-fallback-send-remount-replacement" ||
             run.mode === "image-fallback-send-remount-editor-gap" ||
+            run.mode === "image-fallback-send-remount-foreign-progress" ||
             run.mode === "image-supported-nested-deep-detachment" ||
             run.mode === "image-supported-scope-attribute-cleared" ||
             run.mode === "image-supported-scope-attribute-changed" ||
@@ -1708,6 +1774,12 @@ try {
           assert.equal(state.sendTemporarilyMissing, true);
           assert.equal(state.sendRemounted, true);
           if (run.mode.endsWith("-editor-gap")) assert.equal(state.fallbackEditorRemoved, true);
+          if (run.mode.endsWith("-foreign-progress")) {
+            assert.equal(state.sourceInitiallyIdle, true);
+            assert.equal(state.foreignProgressMounted, true);
+            assert.equal(state.foreignProgressRemoved, true);
+            assert.equal(state.sends, 0);
+          }
           if (run.mode.endsWith("-replacement"))
             assert.equal(state.fallbackControlReplacement, true);
           if (refused) assert.equal(state.sends, 0);

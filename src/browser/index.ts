@@ -1178,7 +1178,7 @@ function createTurnSubmitter(
         throw new Error("Chrome DOM domain unavailable while uploading attachments.");
       }
       attachmentNavigationUrl = await raceWithDisconnect(captureComposerNavigationUrl(Runtime));
-      await clearComposerAttachments(Runtime, 5_000, logger);
+      await clearComposerAttachments(Runtime, 5_000, logger, attachmentExpectations);
       const imageConversionBaseline = await raceWithDisconnect(
         captureImageConversionBaseline(Runtime, attachmentNames),
       );
