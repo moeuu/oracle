@@ -96,6 +96,8 @@ const imageCases = new Set([
   "image-pre-source-attribute-unrecognized",
   "image-pre-source-scope-ambiguity",
   "image-pre-source-scope-editor-entry",
+  "image-pre-source-scope-editor-only",
+  "image-pre-source-scope-editor-only-stays-editor",
   "image-pre-source-scope-editor-exit",
   "image-pre-source-scope-outside",
   "image-pre-source-scope-unrecognized",
@@ -194,6 +196,8 @@ const imageCases = new Set([
   "image-noun-attachment-webp",
   "image-label-init-webp",
   "image-label-init-delayed-webp",
+  "image-label-init-delayed-nonbutton-webp",
+  "image-label-init-delayed-div-webp",
   "image-label-init-delayed-loss-webp",
   "image-label-init-delayed-reinsert-webp",
   "image-label-init-loss-webp",
@@ -272,7 +276,7 @@ if(mode.startsWith('image-pre-source-role-')){
  state.roleCandidateInitiallyNonActionable=roleCandidate.getAttribute('role')==='group';report();
 }
 if(mode.startsWith('image-pre-source-scope-')){
- scopeHolder=document.createElement('div');if(mode.includes('-scope-editor-'))scopeHolder.setAttribute('contenteditable',mode.endsWith('-exit')?'true':'false');scopeCandidate=document.createElement('span');scopeCandidate.setAttribute('role','button');scopeCandidate.setAttribute('aria-label','Remove first.png');scopeCandidate.textContent='×';scopeHolder.append(scopeCandidate);document.querySelector(mode.endsWith('-outside')?'aside':'#chips').append(scopeHolder);state.scopeCandidateInitiallyNamed=scopeCandidate.hasAttribute('aria-label');report();
+ scopeHolder=document.createElement('div');if(mode.includes('-scope-editor-only')){scopeHolder.dataset.testid='attachment-chip';scopeHolder.setAttribute('contenteditable','true');}else if(mode.includes('-scope-editor-'))scopeHolder.setAttribute('contenteditable',mode.endsWith('-exit')?'true':'false');scopeCandidate=document.createElement('span');scopeCandidate.setAttribute('role','button');scopeCandidate.setAttribute('aria-label','Remove first.png');scopeCandidate.textContent='×';scopeHolder.append(scopeCandidate);document.querySelector(mode.endsWith('-outside')?'aside':'#chips').append(scopeHolder);state.scopeCandidateInitiallyNamed=scopeCandidate.hasAttribute('aria-label');report();
 }
 if(mode.startsWith('image-pre-source-attribute-')){
  const holder=document.createElement('div');if(!mode.endsWith('-unrecognized'))holder.dataset.testid='attachment-chip';if(mode.includes('-attribute-editor-'))holder.setAttribute('contenteditable',mode.endsWith('-exit')?'true':'false');
@@ -299,7 +303,7 @@ fileInput.onchange=async event=>{
    continue;
   }
   if(scopeHolder){
-   scopeHolder.setAttribute('data-testid',mode.endsWith('-unrecognized')?'other-pane':'attachment-chip');scopeHolder.removeAttribute('data-testid');if(mode.includes('-scope-editor-')){scopeHolder.setAttribute('contenteditable',mode.endsWith('-exit')?'false':'true');state.scopeEditorChanged=true;}state.scopeOnlyTransient=true;state.scopeCandidateStillConnected=scopeCandidate.isConnected;report();
+   if(mode.includes('-scope-editor-only')){scopeHolder.setAttribute('contenteditable',mode.endsWith('-stays-editor')?'true':'false');scopeHolder.setAttribute('contenteditable','true');state.editorBoundaryOnly=true;}else{scopeHolder.setAttribute('data-testid',mode.endsWith('-unrecognized')?'other-pane':'attachment-chip');scopeHolder.removeAttribute('data-testid');if(mode.includes('-scope-editor-')){scopeHolder.setAttribute('contenteditable',mode.endsWith('-exit')?'false':'true');state.scopeEditorChanged=true;}state.scopeOnlyTransient=true;}state.scopeCandidateStillConnected=scopeCandidate.isConnected;report();
   }
   if(roleCandidate){roleCandidate.setAttribute('role','button');roleCandidate.setAttribute('role','group');state.roleOnlyTransient=true;state.roleCandidateStillConnected=roleCandidate.isConnected;report();}
   if(attributeCandidate){
@@ -308,7 +312,7 @@ fileInput.onchange=async event=>{
   const tile=document.createElement('div');tile.className='tile';tile.dataset.testid='attachment-chip';if(mode.startsWith('image-pre-source-editor-attribute-'))tile.setAttribute('contenteditable',mode.endsWith('-exit')?'true':'false');if(mode.startsWith('image-literal-wrapper-')){tile.setAttribute('role','group');tile.setAttribute('aria-label',file.name);state.filenameWrapperLabel=file.name;report();}if(mode.startsWith('image-supported-root-scope-'))tile.removeAttribute('data-testid');
   if(mode==='image-pre-source-hidden-replacement'||mode==='image-pre-source-hidden-same')tile.style.display='none';
   const img=document.createElement('img');img.alt='Image preview';img.src=URL.createObjectURL(file);tile.append(img);
-  const remove=document.createElement(unobservableFirst||mode==='image-supported-named-source'||mode.startsWith('image-supported-root-scope-')||mode==='image-supported-nested-detachment'||mode==='image-supported-nested-deep-detachment'||mode==='image-supported-nested-same'||mode.startsWith('image-supported-scope-attribute-')&&mode!=='image-supported-scope-attribute-japanese'?'span':'button');if(unobservableFirst||mode==='image-supported-named-source'||mode.startsWith('image-supported-root-scope-')||mode==='image-supported-nested-detachment'||mode==='image-supported-nested-deep-detachment'||mode==='image-supported-nested-same'||mode.startsWith('image-supported-scope-attribute-'))remove.setAttribute('role','button');remove.type='button';if(!mode.startsWith('image-label-init-'))remove.setAttribute('aria-label',(mode.startsWith('image-supported-root-scope-')||mode==='image-supported-nested-detachment'||mode==='image-supported-nested-deep-detachment'||mode==='image-supported-nested-same'||mode.startsWith('image-supported-scope-attribute-'))?'Remove '+file.name:mode.startsWith('image-literal-')?(mode.includes('-ui-colon-')?'Remove file 1: ':'Remove ')+file.name:mode.startsWith('image-noun-')?'Remove '+incompleteLabel:imageMode&&!genericImageMode&&!unobservableFirst?'Remove file 1: '+(incompleteImageMode?incompleteLabel:mode==='image-batch-first-unknown'?'first-copy.png':firstLabelMode?(mode.endsWith('unknown-gap')?'first-copy.png':'first(1).png'):file.name):'Remove attachment');if(mode==='image-supported-scope-attribute-japanese'){tile.removeAttribute('data-testid');tile.setAttribute('data-composer-attachments','');remove.setAttribute('aria-label',file.name+' を削除');}remove.textContent='×';remove.onclick=()=>tile.remove();let inner=null,outer=null;if(mode.startsWith('image-supported-root-scope-')||mode==='image-supported-nested-detachment'||mode==='image-supported-nested-deep-detachment'||mode==='image-supported-nested-same'||mode.startsWith('image-supported-scope-attribute-')){inner=document.createElement('div');inner.append(remove);if(mode==='image-supported-nested-deep-detachment'){outer=document.createElement('div');outer.append(inner);tile.append(outer);}else tile.append(inner);}else tile.append(remove);document.querySelector('#chips').append(tile);
+  const remove=document.createElement(mode==='image-label-init-delayed-nonbutton-webp'?'span':mode==='image-label-init-delayed-div-webp'?'div':unobservableFirst||mode==='image-supported-named-source'||mode.startsWith('image-supported-root-scope-')||mode==='image-supported-nested-detachment'||mode==='image-supported-nested-deep-detachment'||mode==='image-supported-nested-same'||mode.startsWith('image-supported-scope-attribute-')&&mode!=='image-supported-scope-attribute-japanese'?'span':'button');if(unobservableFirst||mode==='image-supported-named-source'||mode.startsWith('image-supported-root-scope-')||mode==='image-supported-nested-detachment'||mode==='image-supported-nested-deep-detachment'||mode==='image-supported-nested-same'||mode.startsWith('image-supported-scope-attribute-'))remove.setAttribute('role','button');remove.type='button';if(!mode.startsWith('image-label-init-'))remove.setAttribute('aria-label',(mode.startsWith('image-supported-root-scope-')||mode==='image-supported-nested-detachment'||mode==='image-supported-nested-deep-detachment'||mode==='image-supported-nested-same'||mode.startsWith('image-supported-scope-attribute-'))?'Remove '+file.name:mode.startsWith('image-literal-')?(mode.includes('-ui-colon-')?'Remove file 1: ':'Remove ')+file.name:mode.startsWith('image-noun-')?'Remove '+incompleteLabel:imageMode&&!genericImageMode&&!unobservableFirst?'Remove file 1: '+(incompleteImageMode?incompleteLabel:mode==='image-batch-first-unknown'?'first-copy.png':firstLabelMode?(mode.endsWith('unknown-gap')?'first-copy.png':'first(1).png'):file.name):'Remove attachment');if(mode==='image-supported-scope-attribute-japanese'){tile.removeAttribute('data-testid');tile.setAttribute('data-composer-attachments','');remove.setAttribute('aria-label',file.name+' を削除');}remove.textContent='×';remove.onclick=()=>tile.remove();let inner=null,outer=null;if(mode.startsWith('image-supported-root-scope-')||mode==='image-supported-nested-detachment'||mode==='image-supported-nested-deep-detachment'||mode==='image-supported-nested-same'||mode.startsWith('image-supported-scope-attribute-')){inner=document.createElement('div');inner.append(remove);if(mode==='image-supported-nested-deep-detachment'){outer=document.createElement('div');outer.append(inner);tile.append(outer);}else tile.append(inner);}else tile.append(remove);document.querySelector('#chips').append(tile);
   if(imageMode){
    const rename=(control,name)=>{control.setAttribute('aria-label',(mode.startsWith('image-supported-root-scope-')||mode==='image-supported-nested-detachment'||mode==='image-supported-nested-deep-detachment'||mode==='image-supported-nested-same'||mode.startsWith('image-supported-scope-attribute-'))?'Remove '+name:mode.startsWith('image-literal-')?(mode.includes('-ui-colon-')?'Remove file 1: ':'Remove ')+name:(mode.startsWith('image-noun-')&&name===incompleteLabel||genericOrdinaryMode&&name===genericOrdinaryLabel&&mode.includes('-noun-'))?'Remove '+name:'Remove file 1: '+name);state.labels.push(name);state.displayedName=name;report();};
    if(incompleteImageMode){
@@ -500,7 +504,7 @@ fileInput.onchange=async event=>{
     }else setTimeout(relabel,500);
    }
    if(mode.startsWith('image-label-init-delayed-')){
-    state.initialMountUnlabelled=!remove.hasAttribute('aria-label');report();
+    state.initialMountUnlabelled=!remove.hasAttribute('aria-label');if(mode.includes('-nonbutton-')||mode.includes('-div-'))state.delayedNonbuttonNoRole=!remove.matches('button,[role="button"]');report();
     if(mode.endsWith('-reinsert-webp'))setTimeout(()=>{remove.remove();tile.append(remove);state.unlabelledMountInterrupted=true;report();},65);
     setTimeout(()=>{rename(remove,file.name);state.delayedInitialLabel=true;report();const until=Date.now()+5000;const owner=()=>{if([...(globalThis.__oracleAttachmentEvidence?.values()??[])].some(e=>e.control===remove)){state.delayedLabelOwnerConfirmed=true;report();if(mode.endsWith('-loss-webp')){remove.removeAttribute('aria-label');rename(remove,file.name);state.initialLabelLoss=true;report();}setTimeout(()=>rename(remove,'first.webp'),350);}else if(Date.now()<until)setTimeout(owner,25);};setTimeout(owner,25);},200);
    }
@@ -958,6 +962,7 @@ try {
           "image-literal-image-stem-webp",
           "image-pre-source-scope-ambiguity",
           "image-pre-source-scope-editor-entry",
+          "image-pre-source-scope-editor-only",
           "image-literal-image-stemtruncated-webp",
           "image-literal-action-alias-ui-colon-extra-webp",
           "image-named-abbrev-collision-prefix-webp",
@@ -1071,6 +1076,7 @@ try {
             run.mode === "image-literal-image-stem-webp" ||
             run.mode === "image-pre-source-scope-ambiguity" ||
             run.mode === "image-pre-source-scope-editor-entry" ||
+            run.mode === "image-pre-source-scope-editor-only" ||
             run.mode === "image-literal-image-stemtruncated-webp" ||
             run.mode === "image-literal-action-alias-ui-colon-extra-webp" ||
             run.mode === "image-named-abbrev-collision-prefix-webp" ||
@@ -1635,6 +1641,8 @@ try {
           }
         } else if (run.mode.startsWith("image-label-init-delayed-")) {
           assert.equal(state.initialMountUnlabelled, true);
+          if (run.mode.includes("-nonbutton-") || run.mode.includes("-div-"))
+            assert.equal(state.delayedNonbuttonNoRole, true);
           assert.equal(state.delayedInitialLabel, true);
           assert.equal(state.delayedLabelOwnerConfirmed, true);
           if (run.mode.endsWith("-reinsert-webp"))
@@ -1662,9 +1670,12 @@ try {
           }
         } else if (run.mode.startsWith("image-pre-source-scope-")) {
           assert.equal(state.scopeCandidateInitiallyNamed, true);
-          assert.equal(state.scopeOnlyTransient, true);
+          if (run.mode.includes("-scope-editor-only")) assert.equal(state.editorBoundaryOnly, true);
+          else {
+            assert.equal(state.scopeOnlyTransient, true);
+            if (run.mode.includes("-scope-editor-")) assert.equal(state.scopeEditorChanged, true);
+          }
           assert.equal(state.scopeCandidateStillConnected, true);
-          if (run.mode.includes("-scope-editor-")) assert.equal(state.scopeEditorChanged, true);
           assert.deepEqual(state.labels, ["first.png", "first.webp"]);
           if (refused) assert.equal(state.sends, 0);
           else {

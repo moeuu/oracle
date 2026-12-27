@@ -271,10 +271,10 @@ function buildInstallImageConversionObservationExpression(original: string, toke
         }
         return chain;
       };
-      // Scope-only changes can briefly make a pre-mounted action recognizable.
+      // Scope or editor-boundary changes can briefly make a pre-mounted action recognizable.
       // Capture actual descendant/ancestor relationships at those records,
       // not all descendants of a wrapper after the callback is delivered.
-      const scopeNames = ['data-testid','data-composer-attachments'];
+      const scopeNames = ['data-testid','data-composer-attachments','contenteditable'];
       const scopeRecords = records.filter(record => record.type === 'attributes' && scopeNames.includes(record.attributeName));
       const scopeCandidates = new Set();
       if (scopeRecords.length) {
@@ -295,10 +295,10 @@ function buildInstallImageConversionObservationExpression(original: string, toke
         const nodes = recordedChain(record.target);
         targetAncestries.set(record, {nodes,index,editor:nodes.some(node => editorAt(node,index))});
         if (record.type === 'attributes' && scopeNames.includes(record.attributeName) &&
-            nodes.includes(seen.composer) && !nodes.some(node => editorAt(node,index))) {
+            nodes.includes(seen.composer)) {
           for (const candidate of scopeCandidates) {
             const path = recordedChain(candidate);
-            if (path.includes(record.target) && path.includes(seen.composer) && !path.some(node => editorAt(node,index)))
+            if (path.includes(record.target) && path.includes(seen.composer))
               scopeHistory.push({record,node:candidate,nodes:path,index});
           }
         }
@@ -410,8 +410,8 @@ function buildInstallImageConversionObservationExpression(original: string, toke
           for (const node of controlsIn(root, record.target, records, historicalScopeFor, true, targetAncestries.get(record)))
             if (!seen.beforeControls.has(node)) removed.add(node);
       }
-      // A previously mounted, named role-button can transiently gain (then
-      // lose) supported chip scope through ancestor attributes alone. Scan
+      // A previously mounted, named removal action can transiently gain (then
+      // lose) supported chip scope or leave and re-enter the editor. Scan
       // those exact scoped mutation targets' descendants as historical
       // physical candidates. Do not manufacture readiness from old scope.
       for (const {record,node,nodes,index} of scopeHistory) {
@@ -420,6 +420,9 @@ function buildInstallImageConversionObservationExpression(original: string, toke
         const qualified = [true,false].some(before => {
           const value = (ancestor,attribute) => before && ancestor === record.target &&
             attribute === record.attributeName ? record.oldValue : attributeAt(ancestor,attribute,index);
+          const inEditor = nodes.some(ancestor => ancestor.matches?.('textarea') ||
+            String(value(ancestor,'contenteditable') ?? '').toLowerCase() === 'true');
+          if (inEditor) return false;
           const flags = {chip:nodes.some(ancestor => /chip|attachment|upload/.test(value(ancestor,'data-testid') ?? '')),
             japanese:nodes.some(ancestor => value(ancestor,'data-composer-attachments') != null),editor:false,
             recordedRemoval:true,recordedTargetOutside:true,actionable:actionableAt(node,index)};
@@ -506,13 +509,20 @@ function buildInstallImageConversionObservationExpression(original: string, toke
         const {added, removed, scoped} = structuralHistory(records);
         // A fresh action may mount without aria-label and receive its first
         // label in a separate observer delivery. Track only the identities of
-        // real scoped mount records (not every pre-existing unlabelled button).
+        // real scoped mount records (not every pre-existing unlabelled node).
+        // The parser accepts named non-buttons too, so remember every actual
+        // mounted HTMLElement; its identity alone cannot attest a control.
         // This is only eligibility for ignoring its first null oldValue, not
         // attribution, progress, readiness or visibility.
-        const potentialActions = root => [
-          ...(root?.matches?.('button,[role="button"]') ? [root] : []),
-          ...Array.from(root?.querySelectorAll?.('button,[role="button"]') ?? []),
-        ];
+        const potentialActions = root => {
+          const result = [], stack = [root];
+          while(stack.length) {
+            const node = stack.pop();
+            if (node instanceof HTMLElement) result.push(node);
+            for (const child of Array.from(node?.children ?? [])) stack.push(child);
+          }
+          return result;
+        };
         for (const record of scoped) {
           for (const root of Array.from(record.removedNodes || [])) {
             for (const action of potentialActions(root)) {

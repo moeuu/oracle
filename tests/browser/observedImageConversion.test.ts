@@ -2839,3 +2839,134 @@ test.each([
     } else expect(ordinary).toMatchObject({ invalidated: true });
   },
 );
+
+test.each([
+  ["div", "new", true],
+  ["span", "new", true],
+  ["div", "preexisting", false],
+  ["span", "detached", false],
+  ["div", "foreign", false],
+  ["div", "editor", false],
+] as const)(
+  "fresh non-button removal identity across observer deliveries (%s/%s)",
+  async (tag, mode, allowed) => {
+    const source = new FakeElement(tag);
+    const chip = new FakeElement(
+      "div",
+      {
+        "data-testid": "attachment-chip",
+        ...(mode === "editor" ? { contenteditable: "true" } : {}),
+      },
+      mode === "preexisting" ? [source] : [],
+    );
+    const composer = new FakeElement("form", { "data-testid": "composer" }, [
+      new FakeElement("textarea", { id: "prompt-textarea" }),
+      new FakeElement("button", { "data-testid": "send-button" }),
+      ...(mode === "foreign" ? [] : [chip]),
+    ]);
+    const f = imageObserverFixture(composer);
+    if (mode === "foreign") f.doc.body.append(chip);
+    const token = await f.start();
+    if (mode !== "preexisting") {
+      chip.append(source);
+      f.sample([childRecord(chip, [source], [])]);
+    }
+    if (mode === "detached") {
+      source.remove();
+      f.sample([childRecord(chip, [], [source])]);
+      chip.append(source);
+      f.sample([childRecord(chip, [source], [])]);
+    }
+    if (mode === "foreign") {
+      composer.append(chip);
+      f.sample([childRecord(composer, [chip], [])]);
+    }
+    if (mode === "editor") {
+      chip.setAttribute("contenteditable", "false");
+      f.sample([
+        { type: "attributes", attributeName: "contenteditable", target: chip, oldValue: "true" },
+      ]);
+    }
+    source.setAttribute("aria-label", "Remove file 1: reference.jpg");
+    const progress = new FakeElement("div", { "data-state": "uploading" });
+    composer.append(progress);
+    const first = f.sample([
+      { type: "attributes", attributeName: "aria-label", target: source, oldValue: null },
+      childRecord(composer, [progress], []),
+    ]);
+    const seen = f.renderer.__oracleImageConversionObservation as {
+      sourceProcessingSeen: boolean;
+      unavailable: boolean;
+      invalidated: boolean;
+      control: unknown;
+    };
+    if (!allowed && mode !== "foreign") {
+      expect(seen.sourceProcessingSeen).toBe(false);
+      expect(seen.unavailable || seen.invalidated).toBe(true);
+      return;
+    }
+    // A foreign wrapper newly mounted as a complete subtree in the active
+    // composer is a real scoped mount, unlike an initially scoped editor child.
+    expect(first).toMatchObject({
+      composerId: token,
+      visibleRemovalNames: ["reference.jpg"],
+      sourceAttributed: true,
+      uploading: true,
+      invalidated: false,
+    });
+    expect(seen.control).toBe(source);
+    source.setAttribute("aria-label", "Remove reference.webp");
+    progress.remove();
+    expect(
+      f.sample([
+        {
+          type: "attributes",
+          attributeName: "aria-label",
+          target: source,
+          oldValue: "Remove file 1: reference.jpg",
+        },
+        childRecord(composer, [], [progress]),
+      ]),
+    ).toMatchObject({
+      composerId: token,
+      visibleRemovalNames: ["reference.webp"],
+      invalidated: false,
+      sourceAttributed: true,
+    });
+  },
+);
+
+test.each([true, false])(
+  "editor-boundary-only intermediate outside action is classified without changing label, role or chip (%s)",
+  async (wasOutside) => {
+    const a = new FakeElement("span", { role: "button", "aria-label": "Remove reference.jpg" });
+    const wrapper = new FakeElement(
+      "div",
+      { "data-testid": "attachment-chip", contenteditable: "true" },
+      [a],
+    );
+    const composer = new FakeElement("form", { "data-testid": "composer" }, [
+      new FakeElement("textarea", { id: "prompt-textarea" }),
+      new FakeElement("button", { "data-testid": "send-button" }),
+      wrapper,
+    ]);
+    const f = imageObserverFixture(composer);
+    const token = await f.start();
+    wrapper.setAttribute("contenteditable", wasOutside ? "false" : "true");
+    wrapper.setAttribute("contenteditable", "true");
+    const b = new FakeElement("button", { "aria-label": "Remove file 1: reference.jpg" });
+    composer.append(b);
+    expect(
+      f.sample([
+        { type: "attributes", attributeName: "contenteditable", target: wrapper, oldValue: "true" },
+        {
+          type: "attributes",
+          attributeName: "contenteditable",
+          target: wrapper,
+          oldValue: wasOutside ? "false" : "true",
+        },
+        childRecord(composer, [b], []),
+      ]),
+    ).toMatchObject({ composerId: token, invalidated: wasOutside });
+  },
+);
